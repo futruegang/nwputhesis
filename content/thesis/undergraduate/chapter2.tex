@@ -3,62 +3,127 @@
 \chapter{基于流匹配的音频生成}
 \chaptermark{基于流匹配的音频生成}
 
+\section{引言}
 
+第一章中已指出，视频到音频生成任务的核心在于实现“语义匹配 + 时间同步 + 听觉自然度”的统一。针对该目标，本章围绕“基于流匹配（Flow Matching）的多模态音频生成”展开，重点介绍本文方法所依赖的基础理论与关键模块，包括音频表征与编解码、视觉-文本条件建模、多模态 Transformer 融合机制以及流匹配生成目标。
 
+与传统逐样本回归或纯扩散式方法相比，流匹配通过学习从简单先验分布到真实数据分布的连续概率流，可在较少采样步数下完成高质量生成，具备较好的效率与稳定性。结合视频与文本条件后，模型能够在时序维度上更准确地对齐视觉事件，并在语义维度上提升生成声音与场景内容的一致性。
 
+\section{问题定义与总体框架}
 
-
-\begin{table}[!h]
-    \caption{表格标题}
-    \label{tab:undergraduate-example}
-    \begin{tabular}{|c|c|c|c|}
-        \hline
-        $A$ & $B$ & $A+B$ & $A\times B$ \\ \hline
-        1   & 6   & 7     & 6           \\ \hline
-        2   & 7   & 9     & 14          \\ \hline
-        3   & 8   & 11    & 24          \\ \hline
-    \end{tabular}
-\end{table}
-
-\section{插图}
-测试下文章内的图片引用。如\autoref{fig:undergraduate-example} 和\autoref{fig:undergraduate-example2} 所示，
-这是两幅插图。在这其中\autoref{subfig:undergraduate-example2-subfig1} 是第一幅子图，
-\autoref{subfig:undergraduate-example2-subfig2} 是第二幅子图。
-
-\begin{figure}[htb]
-    \includegraphics[scale=0.5]{图片1.pdf}
-    \caption{这里是个普通的标题}
-    \label{fig:undergraduate-example}
-\end{figure}
-
-\begin{figure}[htb]
-    \begin{subfigure}[t]{0.49\textwidth}\centering
-        \includegraphics[scale=0.5]{example.png}
-        \caption{这是第一个子图标题}
-        \label{subfig:undergraduate-example2-subfig1}
-    \end{subfigure}
-    \hfill
-    \begin{subfigure}[t]{0.49\textwidth}\centering
-        \includegraphics[scale=0.5]{example.png}
-        \caption{这是第二个子图标题}
-        \label{subfig:undergraduate-example2-subfig2}
-    \end{subfigure}
-    \caption{这里是另一个普通的标题}
-    \label{fig:undergraduate-example2}
-\end{figure}
-
-\section{公式示例}
-这里给出正文中的公式引用示例。行内公式可写为 $E=mc^2$，独立编号公式如\autoref{eq:undergraduate-quadratic-formula} 所示，多行推导公式如\autoref{eq:undergraduate-gaussian-sum} 所示。
-
+设输入视频为 $V=\{v_t\}_{t=1}^{T_v}$，其中 $v_t$ 表示第 $t$ 帧视觉特征；对应文本描述为 $W=\{w_l\}_{l=1}^{L}$；目标音频波形为 $a\in\mathbb{R}^{T_a}$。视频到音频生成任务可定义为学习条件分布
 \begin{equation}
-    x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
-    \label{eq:undergraduate-quadratic-formula}
+    p(a\mid V,W),
+\end{equation}
+使模型能够在给定视频（及可选文本）条件下生成与画面事件同步、语义一致且自然逼真的音频。
+
+考虑到原始波形序列长度大、直接建模成本高，本文采用“神经音频编解码器 + 潜空间生成”的思路：先将波形映射为低维潜表示，再在潜空间中进行条件生成，最后解码还原波形。整体过程可写为
+\begin{equation}
+    z_0=\mathcal{E}(a),\quad \hat{z}_0\sim p_\theta(z\mid V,W),\quad \hat{a}=\mathcal{D}(\hat{z}_0),
+\end{equation}
+其中 $\mathcal{E}(\cdot)$ 与 $\mathcal{D}(\cdot)$ 分别表示编码器与解码器，$z_0$ 为目标音频潜变量，$p_\theta$ 为待学习的条件生成模型。
+
+\section{音频潜表示与编解码基础}
+
+\subsection{音频表示方式}
+
+原始波形在时域上具有高采样率与长序列特性，直接用于跨模态建模会带来显著的计算负担。常见音频建模方式包括：
+\begin{itemize}
+    \item 时域波形建模：细节完整，但序列过长，训练与推理开销较大；
+    \item 频域时频谱建模：便于学习谐波结构与能量分布，但仍存在分辨率与冗余问题；
+    \item 神经潜表示建模：通过压缩获得更紧凑语义-声学表示，有利于大规模生成训练。
+\end{itemize}
+
+本文采用潜表示作为生成空间，在保留主要听觉信息的同时降低建模维度，为流匹配模型提供稳定高效的生成对象。
+
+\subsection{神经音频编解码器}
+
+神经音频编解码器通过学习型编码-解码过程，将波形映射到潜空间并尽可能无损重建。给定音频 $a$，编码器输出
+\begin{equation}
+    z_0=\mathcal{E}(a)\in\mathbb{R}^{T_z\times C},
+\end{equation}
+其中 $T_z$ 为潜序列长度，$C$ 为通道维度。解码器根据潜变量重建波形：
+\begin{equation}
+    \hat{a}=\mathcal{D}(z_0).
 \end{equation}
 
+编解码器训练可采用重建损失与感知损失联合优化：
 \begin{equation}
-    \begin{aligned}
-        \sum_{i=1}^{n} i &= 1 + 2 + \cdots + n \\
-                         &= \frac{n(n+1)}{2}
-    \end{aligned}
-    \label{eq:undergraduate-gaussian-sum}
+    \mathcal{L}_{codec}=\lambda_1\lVert a-\hat{a}\rVert_1+\lambda_2\mathcal{L}_{stft}(a,\hat{a})+\lambda_3\mathcal{L}_{adv},
 \end{equation}
+其中 $\mathcal{L}_{stft}$ 表示多尺度频谱重建项，$\mathcal{L}_{adv}$ 表示对抗式听感约束。通过该步骤得到的潜变量具备较强可生成性，为后续条件生成奠定基础。
+
+\section{视觉-文本条件建模}
+
+\subsection{视觉时序特征提取}
+
+视频中的关键声音往往由动作事件触发，因此视觉建模不仅需要语义识别，还需要时序定位能力。本文对输入帧序列采用视觉编码器提取时序特征：
+\begin{equation}
+    F_v=\mathcal{V}(V)=\{f_t^v\}_{t=1}^{T_v},\quad f_t^v\in\mathbb{R}^{d}.
+\end{equation}
+
+为增强时序感知，模型在视觉 token 中引入时间位置编码，并在后续融合模块中通过注意力机制刻画跨时刻依赖关系，从而提升如“碰撞-发声”“脚步-节奏”等事件对齐能力。
+
+\subsection{文本语义条件建模}
+
+文本可提供场景类型、声源属性与风格先验，例如“雨夜街道”“海边浪声”等。设文本编码器为 $\mathcal{T}(\cdot)$，得到语义表示
+\begin{equation}
+    F_w=\mathcal{T}(W)=\{f_l^w\}_{l=1}^{L},\quad f_l^w\in\mathbb{R}^{d}.
+\end{equation}
+
+在训练中，文本条件可与视频条件联合使用；在推理中可根据任务需求选择“仅视频驱动”或“视频+文本联合引导”，以提升开放域场景下的可控性与鲁棒性。
+
+\section{多模态 Transformer 融合机制}
+
+为实现视觉、文本与音频潜变量之间的深度交互，本文构建多模态 Transformer 作为条件融合主干。设噪声状态下的音频潜变量为 $z_t$，则每一层可抽象表示为
+\begin{equation}
+    h^{(k+1)}=\mathrm{FFN}\Big(\mathrm{Attn}\big(h^{(k)},[F_v;F_w]\big)\Big),
+\end{equation}
+其中 $\mathrm{Attn}(\cdot)$ 表示跨模态注意力，[\(F_v;F_w\)] 为视觉与文本条件拼接序列。
+
+该结构的作用体现在三方面：
+\begin{itemize}
+    \item 语义对齐：利用文本补充视觉难以表达的抽象声学信息；
+    \item 时序同步：通过帧级 token 与音频潜 token 的交互建立事件时间约束；
+    \item 条件可控：支持条件丢弃与引导缩放策略，实现生成多样性与一致性的平衡。
+\end{itemize}
+
+\section{流匹配生成理论}
+
+\subsection{连续概率流建模}
+
+流匹配方法通过构造从先验分布到数据分布的连续路径并学习对应速度场，完成生成建模。设 $t\in[0,1]$，随机变量 $z_t$ 满足常微分方程
+\begin{equation}
+    \frac{\mathrm{d}z_t}{\mathrm{d}t}=u_\theta(z_t,t,c),
+\end{equation}
+其中 $u_\theta$ 为待学习速度场，$c$ 表示条件信息（视频、文本及其融合特征）。
+
+通常令初始状态 $z_1\sim\mathcal{N}(0,I)$，终止状态逼近真实潜变量分布 $z_0\sim p_{data}(z)$。通过数值积分从 $t=1$ 反向求解至 $t=0$ 可得到生成样本。
+
+\subsection{训练目标}
+
+在条件流匹配中，常通过监督速度场回归进行训练。给定桥接路径上的中间样本 $z_t$ 及其目标速度 $u^*(z_t,t)$，最小化
+\begin{equation}
+    \mathcal{L}_{fm}=\mathbb{E}_{t,z_t}\big[\lVert u_\theta(z_t,t,c)-u^*(z_t,t)\rVert_2^2\big].
+\end{equation}
+
+其中 $u^*$ 由预定义概率路径导出。与随机微分方程扩散模型相比，该目标形式更直接，且在采样步数较少时仍可保持较高保真度，适合视频到音频任务中对效率与质量并重的需求。
+
+\section{损失函数与训练策略}
+
+为保证音频质量与视听一致性，本文在流匹配主损失基础上引入辅助约束，总体目标可写为
+\begin{equation}
+    \mathcal{L}=\mathcal{L}_{fm}+\alpha\mathcal{L}_{sync}+\beta\mathcal{L}_{rec},
+\end{equation}
+其中：
+\begin{itemize}
+    \item $\mathcal{L}_{fm}$：流匹配速度场回归损失；
+    \item $\mathcal{L}_{sync}$：视听同步约束，用于强化事件时间对齐；
+    \item $\mathcal{L}_{rec}$：重建或感知一致性项，用于提升听感自然度。
+\end{itemize}
+
+训练阶段采用多模态联合输入，并结合条件丢弃策略提升模型在弱文本或无文本条件下的泛化能力。推理阶段通过调节条件引导强度实现“语义一致性-生成多样性”的折中控制。
+
+\section{本章小结}
+
+本章围绕基于流匹配的视频到音频生成方法，系统介绍了任务定义、潜空间编解码、视觉-文本条件建模、多模态 Transformer 融合机制以及流匹配生成理论与训练目标。通过上述模块协同，模型能够在较高采样效率下实现较好的语义对齐与时序同步，为后续“单声道到多通道空间音频转化”提供高质量单声道基础音频。下一章将在此基础上进一步研究立体声空间化生成方法。
