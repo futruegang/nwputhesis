@@ -3,6 +3,34 @@
 \chapter{算法示例}
 \chaptermark{算法示例}
 
+依据之前所述，我们已知当前音频主流生成方法有基于 GAN、VAE等的方法和基于扩散模型的方法。GAN 方法虽然在生成质量上取得了显著提升，但其训练过程不稳定，容易出现模式崩溃等问题；而传统扩散模型虽然在生成质量和训练稳定性方面表现优异，但其采样效率较低，训练时间长，推理速度慢。为此，本文引入了基于流匹配为训练目标的生成方法，实现高质量且高效的音频生成。流匹配与传统扩散的区别如图\autoref{fig:diffusion-fm}所示。
+
+\begin{figure}[htb]
+    \centering
+    % First image: 传统扩散
+    \begin{subfigure}[t]{\textwidth}\centering
+        \includegraphics[width=0.9\textwidth]{diff.pdf}
+        \caption{传统扩散}
+        \label{subfig:diffusion}
+    \end{subfigure}
+
+    \vspace{1\baselineskip}
+    % Second image: 流匹配
+    \begin{subfigure}[t]{\textwidth}\centering
+        \includegraphics[width=0.9\textwidth]{fmc.pdf}
+        \caption{流匹配}
+        \label{subfig:fm}
+    \end{subfigure}
+
+    \caption{传统扩散与流匹配对比}
+    \label{fig:diffusion-fm}
+\end{figure}
+
+
+
+\section{流匹配基本原理}
+
+
 \section{基于二分查找的有序数组检索}
 
 本章给出一个算法环境的使用示例。假设输入为一个按升序排列的数组
